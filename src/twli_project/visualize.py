@@ -1,0 +1,183 @@
+from pathlib import Path
+from typing import Optional, Sequence
+
+import cv2
+import numpy as np
+
+from .crackdect_adapter import detect_cracks_single
+
+
+def crop_roi(
+    gray: np.ndarray,
+    roi: Optional[tuple[int, int, int, int]] = None,
+) -> np.ndarray:
+    """Apply the same (x0, y0, x1, y1) ROI convention as preprocessing."""
+    if roi is None:
+        return gray
+
+    x0, y0, x1, y1 = roi
+    if not (0 <= x0 < x1 <= gray.shape[1] and 0 <= y0 < y1 <= gray.shape[0]):
+        raise ValueError(
+            f"ROI {roi} 超出圖片範圍，圖片尺寸 (W,H)="
+            f"({gray.shape[1]},{gray.shape[0]})"
+        )
+    return gray[y0:y1, x0:x1]
+
+
+def draw_crack_overlay(
+    gray: np.ndarray,
+    cracks: np.ndarray,
+    *,
+    line_color: tuple[int, int, int] = (0, 0, 255),
+    line_width: int = 2,
+    label_lines: Sequence[str] = (),
+) -> np.ndarray:
+    """Draw CrackDect's crack segments on a grayscale ROI and return BGR image.
+
+    CrackDect 0.2 creates the endpoint coordinates in (row, column) order;
+    OpenCV drawing coordinates are (x, y) = (column, row), so axes are swapped.
+    """
+    canvas = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+    crack_array = np.asarray(cracks, dtype=np.float32)
+
+    if crack_array.size:
+        crack_array = crack_array.reshape(-1, 2, 2)
+        h, w = gray.shape[:2]
+        for start, end in crack_array:
+            row0, col0 = start
+            row1, col1 = end
+            p0 = (
+                int(np.clip(round(float(col0)), 0, w - 1)),
+                int(np.clip(round(float(row0)), 0, h - 1)),
+            )
+            p1 = (
+                int(np.clip(round(float(col1)), 0, w - 1)),
+                int(np.clip(round(float(row1)), 0, h - 1)),
+            )
+            cv2.line(canvas, p0, p1, line_color, thickness=line_width, lineType=cv2.LINE_AA)
+
+    y = 28
+    for line in label_lines:
+        cv2.putText(
+            canvas,
+            str(line),
+            (12, y),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            (0, 255, 255),
+            2,
+            cv2.LINE_AA,
+        )
+        y += 26
+
+    return canvas
+
+
+def save_crack_overlays(
+    image_paths: Sequence[str | Path],
+    output_dir: str | Path,
+    *,
+    roi: Optional[tuple[int, int, int, int]] = None,
+    crackdect_parameters: Optional[dict] = None,
+    cycles: Optional[np.ndarray] = None,
+    y_true: Optional[np.ndarray] = None,
+    y_pred: Optional[np.ndarray] = None,
+    max_grid_images: int = 12,
+):
+    """Detect and save CrackDect overlays for all test images.
+
+    A contact sheet of up to ``max_grid_images`` samples is also saved for
+    quick inspection. Individual overlay images are saved for every test sample.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    parameters = crackdect_parameters or {}
+
+    records = []
+    grid_images = []
+    grid_titles = []
+
+    total = len(image_paths)
+    for index, image_path in enumerate(image_paths):
+        image_path = Path(image_path)
+        gray_full = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+        if gray_full is None:
+            raise ValueError(f"OpenCV 無法讀取測試圖片：{image_path}")
+        gray = crop_roi(gray_full, roi)
+
+        density, cracks, threshold_density = detect_cracks_single(
+            gray, **parameters
+        )
+        crack_count = int(len(cracks))
+        cycle_value = float(np.asarray(cycles).reshape(-1)[index]) if cycles is not None else None
+        true_value = float(np.asarray(y_true).reshape(-1)[index]) if y_true is not None else None
+        pred_value = float(np.asarray(y_pred).reshape(-1)[index]) if y_pred is not None else None
+
+        label_lines = [
+            f"CrackDect rho: {density:.6g} /px",
+            f"Crack count: {crack_count}",
+        ]
+        if cycle_value is not None:
+            label_lines.append(f"Current cycles: {cycle_value:g}")
+        if true_value is not None and pred_value is not None:
+            label_lines.append(f"Next rho true/pred: {true_value:.4g} / {pred_value:.4g}")
+
+        overlay = draw_crack_overlay(gray, cracks, label_lines=label_lines)
+
+        filename = f"{index:04d}_{image_path.stem}_cracks.png"
+        overlay_path = output_dir / filename
+        if not cv2.imwrite(str(overlay_path), overlay):
+            raise OSError(f"無法寫入裂紋視覺化圖片：{overlay_path}")
+
+        records.append(
+            {
+                "image_path": str(image_path),
+                "overlay_path": str(overlay_path),
+                "cycles": cycle_value,
+                "crack_density": density,
+                "crack_count": crack_count,
+                "threshold_density": threshold_density,
+                "true_next_density": true_value,
+                "pred_next_density": pred_value,
+            }
+        )
+
+        if len(grid_images) < max(0, max_grid_images):
+            grid_images.append(overlay)
+            title_parts = [image_path.name, f"rho={density:.4g}", f"N={crack_count}"]
+            if cycle_value is not None:
+                title_parts.append(f"cycles={cycle_value:g}")
+            grid_titles.append(" | ".join(title_parts))
+
+        print(f"CrackDect overlay: {index + 1}/{total} - {image_path.name}")
+
+    if grid_images:
+        _save_contact_sheet(
+            grid_images,
+            grid_titles,
+            output_dir / "test_cracks_grid.png",
+        )
+
+    return records
+
+
+def _save_contact_sheet(images, titles, output_path: Path):
+    import matplotlib.pyplot as plt
+
+    count = len(images)
+    columns = min(3, count)
+    rows = (count + columns - 1) // columns
+    fig, axes = plt.subplots(rows, columns, figsize=(5 * columns, 4 * rows), squeeze=False)
+
+    for index, ax in enumerate(axes.flat):
+        if index >= count:
+            ax.axis("off")
+            continue
+        rgb = cv2.cvtColor(images[index], cv2.COLOR_BGR2RGB)
+        ax.imshow(rgb)
+        ax.set_title(titles[index], fontsize=8)
+        ax.axis("off")
+
+    fig.tight_layout()
+    fig.savefig(output_path, dpi=160, bbox_inches="tight")
+    plt.close(fig)

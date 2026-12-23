@@ -1,0 +1,29 @@
+[project]
+name = "twli-project"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "keras>=3.16.0",
+    "matplotlib>=3.11.2",
+    "numba>=0.68.1",
+    "numpy>=2.5.5",
+    "opencv-python>=5.1.0.95",
+    "openpyxl>=3.1.5",
+    "optuna>=5.1.0",
+    "pandas>=3.1.2",
+    "psutil>=7.2.2",
+    "scikit-image>=0.26.0",
+    "scipy>=1.18.1",
+    "sqlalchemy>=2.1.10",
+    "tensorflow>=2.22.1",
+]
+
+[project.scripts]
+twli-train = "main:main"
+twli-validate = "validate:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"

@@ -1,0 +1,59 @@
+# ==========================================
+# 1. Python 編譯暫存與虛擬環境
+# ==========================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+.venv/
+env/
+venv/
+ENV/
+
+# ==========================================
+# 2. TWLI 專案專屬輸出與快取 (強烈建議加入)
+# ==========================================
+# 驗證產出的裂紋標註影像、聯絡表與預測 CSV
+outputs/
+
+# 前處理快取檔（避免幾十 MB 的二進位快取進 Git）
+*.npz
+*.npy
+src/data/twli_preprocessed.npz
+
+# 訓練產出的模型權重檔（大檔案建議不要進 Git，或交由 releases 管理）
+*.keras
+*.h5
+twli_model.keras
+src/twli_model.keras
+
+# Optuna 若改用 SQLite 儲存時的資料庫暫存
+*.db
+*.sqlite3
+
+# ==========================================
+# 3. 編輯器與作業系統暫存檔
+# ==========================================
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+src/data/EPS05-1/
+
+# ==========================================
+# 4. Jupyter Notebook 暫存 (若有使用)
+# ==========================================
+.ipynb_checkpoints/
+*-checkpoint.ipynb
