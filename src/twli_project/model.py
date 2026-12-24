@@ -37,7 +37,7 @@ def build_model(
     x = layers.Dense(dense_units, activation="relu")(x)
     x = layers.Dropout(dropout_rate)(x)
 
-    output = layers.Dense(1, activation="linear", name="next_crack_density")(x)
+    output = layers.Dense(1, activation="relu", name="next_crack_density")(x)
 
     model = keras.Model(
         inputs=[image_input, crack_input],

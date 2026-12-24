@@ -21,7 +21,7 @@ LABEL_PATH = Path("src/data/EPS05-1_CyclesToImg.xlsx")
 MODEL_PATH = Path("src/twli_model.keras")
 OPTUNA_OUTPUT_DIR = Path("./outputs/optuna")
 BEST_PARAMS_PATH = OPTUNA_OUTPUT_DIR / "best_params.json"
-ROI = None  # set (x0, y0, x1, y1) when a fixed ROI has been selected
+ROI = (800, 850, 2460, 4100)  # set (x0, y0, x1, y1) when a fixed ROI has been selected
 
 # ===== 新增：快取檔案設定 =====
 CACHE_PATH = Path("src/data/twli_preprocessed.npz")
@@ -29,12 +29,12 @@ FORCE_RECOMPUTE = False  # 設為 True 時會忽略舊快取、強制重新執�
 
 # These parameters must be kept the same in main.py and validate.py.
 CRACKDECT_PARAMETERS = {
-    "theta": 0,
-    "crack_width": 10,
+    "theta": 90,           # 改為 90 度（抓橫向受拉裂紋；若紋路是斜向可微調）
+    "crack_width": 3,      # 改細一點（原本 10 太粗，改為 3~5 像素）
     "ar": 2,
     "bandwidth": 1,
-    "n_stds": 3,
-    "min_size": 5,
+    "n_stds": 1.5,         # 調低門檻（原本 3 太嚴格，改 1.5 讓細微裂紋顯現）
+    "min_size": 10,        # 最小長度過濾掉零碎噪聲點
     "threshold": "yen",
     "sensitivity": 0,
 }

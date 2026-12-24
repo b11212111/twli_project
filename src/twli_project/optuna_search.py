@@ -7,8 +7,8 @@ def bayes_search(
     train_data,
     validation_data,
     image_shape,
-    n_trials=20,
-    max_epochs=40,
+    n_trials=40,
+    max_epochs=100,
     batch_size=16,
     seed=42,
 ):

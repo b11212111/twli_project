@@ -34,15 +34,20 @@ def build_parser():
                         default=Path("src/data/EPS05-1_CyclesToImg.xlsx"))
     parser.add_argument("--output-dir", type=Path,
                         default=Path("outputs/validation"))
-    parser.add_argument("--roi", type=int, nargs=4, default=None,
-                        metavar=("X0", "Y0", "X1", "Y1"),
-                        help="固定 ROI; 格式為 x0 y0 x1 y1, 不指定則使用整張圖片")
-    parser.add_argument("--theta", type=float, default=0)
-    parser.add_argument("--crack-width", type=int, default=10)
+    parser.add_argument(
+        "--roi", 
+        type=int, 
+        nargs=4, 
+        default=[800, 850, 2460, 4100],  # <--- 將 None 改成預設座標！
+        metavar=("X0", "Y0", "X1", "Y1"),
+        help="固定 ROI; 格式為 x0 y0 x1 y1"
+    )
+    parser.add_argument("--theta", type=float, default=90)
+    parser.add_argument("--crack-width", type=int, default=3)
     parser.add_argument("--ar", type=float, default=2)
     parser.add_argument("--bandwidth", type=float, default=1)
-    parser.add_argument("--n-stds", type=int, default=3)
-    parser.add_argument("--min-size", type=int, default=5)
+    parser.add_argument("--n-stds", type=int, default=1.5)
+    parser.add_argument("--min-size", type=int, default=10)
     parser.add_argument("--threshold", choices=("yen", "otsu"), default="yen")
     parser.add_argument("--sensitivity", type=float, default=0)
     parser.add_argument("--max-grid-images", type=int, default=12,
