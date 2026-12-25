@@ -67,37 +67,40 @@ twli_project/
 uv sync
 ```
 
-### 方式 B：沒有 uv 時使用 wheel
+### 方式 B：沒有 uv 時
 
-使用專案提供的 wheel 建立虛擬環境。請在專案根目錄執行：
-
-``` bash
-python -m venv .venv
-```
+使用專案提供的 pyproject.toml 建立虛擬環境。請在專案根目錄執行：
 
 Windows PowerShell：
 
 ``` powershell
+py -3.12 -m venv .venv
 .venv\\Scripts\\Activate.ps1
 ```
 
 Windows CMD：
 
 ``` bat
+py -3.12 -m venv .venv
 .venv\\Scripts\\activate.bat
 ```
 
 Linux / macOS：
 
 ``` bash
+python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
-安裝專案與相依套件：
+* **選項 1：使用 Wheel 檔案安裝（一般使用）**
+  ```bash
+  python -m pip install dist/twli_project-0.1.0-py3-none-any.whl
+  ```
 
-``` bash
-python -m pip install dist/twli_project-0.1.0-py3-none-any.whl
-```
+* **選項 2：以開發模式從原始碼安裝（需修改程式碼時使用）**
+  ```bash
+  python -m pip install -e .
+  ```
 
 wheel 會由 `pip` 一併安裝 `pyproject.toml` 宣告的相依套件。
 
