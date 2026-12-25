@@ -26,8 +26,9 @@ uv run python src/main.py --mode validate
 ### 不使用 uv
 
 ```bash
-python -m venv .venv          # 使用 Python 3.12
+python3.12 -m venv .venv      # Windows PowerShell: py -3.12 -m venv .venv
 source .venv/bin/activate     # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install https://github.com/b11212111/twli_project/archive/refs/heads/main.zip
 python -m pip install -e .
 python src/main.py --mode validate
 ```
