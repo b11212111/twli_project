@@ -1,248 +1,105 @@
-# TWLI CNN + CrackDect Toolkit
+# TWLI CNN + CrackDect
 
-基於熱波影像（TWLI）與 CrackDect
-裂紋特徵萃取的疲勞裂紋密度預測神經網路系統。
+以透射白光影像（Transilluminated White Light Imaging, TWLI）分析複合材料疲勞裂紋：用 CrackDect 量測裂紋密度，再以 CNN 預測下一張影像的裂紋密度。
 
-本專案使用雙分支 CNN 結合 TWLI 影像資訊與 CrackDect
-萃取的裂紋特徵，進行疲勞裂紋密度預測，並提供模型訓練、Optuna
-超參數搜尋、模型驗證與裂紋可視化功能。
+本專案為課程實作。裂紋偵測依據 CrackDect 論文的方法並加以調整，CNN 預測是額外的延伸。
 
-------------------------------------------------------------------------
+## 快速開始
 
-## 專案結構
+需要 Python 3.12 與 [uv](https://docs.astral.sh/uv/)。所有指令都在專案根目錄執行。
 
-``` text
-twli_project/
-├── pyproject.toml               # 專案相依性、套件資訊與 CLI 指令註冊
-├── uv.lock                      # 依賴版本精確鎖定檔
-├── README.md                    # 專案說明文件
-├── src/
-│   ├── main.py                  # 訓練與 Optuna 超參數搜尋入口
-│   ├── validate.py              # 模型驗證、測試集評估與裂紋可視化
-│   ├── crackdect/               # 內嵌修復版 CrackDect 0.2
-│   │   ├── __init__.py
-│   │   ├── crack_detection.py
-│   │   └── ...
-│   ├── twli_project/            # 核心套件模組
-│   │   ├── __init__.py
-│   │   ├── preprocess.py         # TWLI 影像／Excel 前處理與 .npz 快取機制
-│   │   ├── crackdect_adapter.py  # 特徵萃取與介面適配層
-│   │   ├── visualize.py          # 裂紋線疊圖、測試集聯絡表繪製
-│   │   ├── model.py              # 雙分支 CNN 建立、訓練與評估
-│   │   └── optuna_search.py      # Optuna TPE 貝式超參數最佳化
-│   └── data/                     # 疲勞試驗資料與前處理快取
-│       ├── EPS05-1_CyclesToImg.xlsx
-│       ├── twli_preprocessed.npz # 自動生成的特徵快取檔
-│       └── EPS05-1/
-│           └── SLB-15/
-│               ├── D7K_3195.JPG
-│               └── ...
-└── outputs/
-    ├── optuna/                  # Optuna 搜尋結果（best_params.json）
-    └── validation/              # 驗證成果（crack_overlays/、test_predictions.csv）
-```
-
-------------------------------------------------------------------------
-
-## 環境需求
-
--   Python 3.12
--   NumPy 2.x
--   scikit-image \>= 0.25
--   其餘 Python 套件依 `pyproject.toml` 與 `uv.lock` 安裝
-
-> 專案已將 `crackdect 0.2` 內嵌於 `src/`，並修復原始套件在 Python
-> 3.12、NumPy 2.x 與 scikit-image \>= 0.25 環境下的棄用 API，以及 Numba
-> JIT 編譯相容性問題。一般情況下不需要另外安裝 CrackDect。
-
-------------------------------------------------------------------------
-
-## 快速安裝
-
-請先切換至專案根目錄。
-
-### 方式 A：使用 uv（推薦）
-
-``` bash
+```bash
+git clone https://github.com/b11212111/twli_project.git
+cd twli_project
 uv sync
+uv run python src/main.py --mode validate
 ```
 
-### 方式 B：沒有 uv 時
+這會載入 repo 內的快取與模型，不重新訓練。結果輸出到 `outputs/validation/`：
 
-使用專案提供的 pyproject.toml 建立虛擬環境。請在專案根目錄執行：
+- `test_predictions.csv`：43 筆測試結果
+- `crack_overlays/`：裂紋疊圖與總覽圖
+- `parity_heatmap.png`：預測值對真值（顏色代表點的密集程度）
 
-Windows PowerShell：
+> Windows 上請把專案放在**不含中文的路徑**，否則 OpenCV 可能讀不到圖片。
 
-``` powershell
-py -3.12 -m venv .venv
-.venv\\Scripts\\Activate.ps1
-```
+### 不使用 uv
 
-Windows CMD：
-
-``` bat
-py -3.12 -m venv .venv
-.venv\\Scripts\\activate.bat
-```
-
-Linux / macOS：
-
-``` bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-```
-
-* **選項 1：使用 Wheel 檔案安裝（一般使用）**
-  ```bash
-  python -m pip install dist/twli_project-0.1.0-py3-none-any.whl
-  ```
-
-* **選項 2：以開發模式從原始碼安裝（需修改程式碼時使用）**
-  ```bash
-  python -m pip install -e .
-  ```
-
-wheel 會由 `pip` 一併安裝 `pyproject.toml` 宣告的相依套件。
-
-------------------------------------------------------------------------
-
-## 特徵快取機制
-
-為避免每次執行訓練或驗證時，都重新進行 CrackDect
-裂紋追蹤與形態學計算，專案提供前處理特徵快取機制。
-
--   **首次執行：** 程式會逐張處理影像，執行 CrackDect
-    裂紋追蹤與形態學計算，並將萃取出的特徵與影像矩陣壓縮儲存至
-    `src/data/twli_preprocessed.npz`。
--   **後續執行：** 程式會直接載入快取特徵（通常僅需約 0.1
-    秒），避免重複影像前處理。
--   **重新計算快取：** 若新增／更換圖片，或調整 ROI 設定，可在 `main.py`
-    中將 `FORCE_RECOMPUTE = True`，強制重新計算並覆蓋快取。
-
-> 請確認快取檔案與目前使用的影像資料及 ROI
-> 設定相符；資料或前處理設定變更後，應重新計算快取。
-
-------------------------------------------------------------------------
-
-## 模型訓練與超參數搜尋
-
-### 1. 執行訓練
-
-在專案根目錄執行。預設會執行 Optuna 搜尋，再以最佳超參數訓練模型：
-
-``` bash
-uv run src/main.py --validate
-```
-
-沒有 uv 時，先啟用前述 `.venv`，再執行：
-
-``` bash
-python src/main.py --validate
-```
-
-`--validate` 會在 Optuna 搜尋與訓練完成後執行驗證。若要指定執行模式：
-
-``` bash
-python src/main.py --mode train
-```
-
-使用預設超參數訓練，不執行 Optuna 搜尋。
-
-``` bash
+```bash
+python -m venv .venv          # 使用 Python 3.12
+source .venv/bin/activate     # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -e .
 python src/main.py --mode validate
 ```
 
-只驗證現有模型，不進行訓練。
+這個方式不會依照 `uv.lock` 鎖定版本。
 
-### 3. Optuna 搜尋結果
+## 資料
 
-在 Optuna 模式下，程式會自動搜尋較佳超參數，並將最佳參數儲存至：
+資料來源：[Zenodo record 1146146](https://zenodo.org/records/1146146)，本專案使用試件 EPS05-1。
 
-``` text
-outputs/optuna/best_params.json
+repo 只附測試集的 43 張影像（`D7K_3433`～`D7K_3475`）。快取 `src/data/twli_preprocessed.npz` 包含全部 282 張的特徵與縮圖，所以驗證和訓練不需要其他原圖；重新計算快取才需要。
+
+## 方法
+
+1. 裁切固定 ROI `(800, 850, 2460, 4100)`。
+2. 高斯濾波扣除紗束與編織格的明暗背景。
+3. 用 CrackDect 在 83°、90°、97° 三個角度偵測，再合併重複的線段。
+4. 所有影像使用同一個固定門檻（-1.4），避免密度隨影像忽高忽低。
+5. CNN 輸入 128×128 影像與 3 個裂紋特徵（密度、數量、平均長度），預測**密度變化量**，加上目前密度即為下一張的預測值。
+
+第 2～4 步是本專案加入的調整，不是 CrackDect 原方法。參數在 `src/crackdect_config.py`。
+
+資料依時間順序切分：訓練 196、驗證 42、測試 43 筆。
+
+## 結果
+
+密度單位為 ×1000 /px。
+
+| 測試集 | MAE | R² |
+|---|---|---|
+| CNN | 0.095 | 0.57 |
+| 直接用目前密度（persistence） | 0.096 | 0.55 |
+| 目前和前 4 張的中位數 | 0.086 | 0.63 |
+
+CNN 只略優於 persistence，且不如移動中位數。在目前的偵測精度下，影像對下一步密度提供的額外資訊很有限。
+
+### 限制
+
+- 只使用單一試件。
+- 沒有人工標註，標籤來自 CrackDect 的偵測結果，偵測誤差也包含在內。
+- 開發過程中參考過測試結果來調整偵測方法與模型，測試分數可能偏樂觀。
+
+## 訓練
+
+訓練會**覆蓋** `src/twli_model.keras`。
+
+```bash
+uv run python src/main.py --validate      # Optuna 40 trials，再訓練並驗證
+uv run python src/main.py --mode train    # 用預設超參數訓練
 ```
 
-後續可重複參考此檔案中的最佳參數。
+Optuna 的最佳參數存在 `outputs/optuna/best_params.json`。
 
-### 4. 模型輸出
+## 快取
 
-訓練完成後，模型會輸出至：
+ROI、縮放比例、CrackDect 參數或 `crackdect_adapter.py` 改變時，快取會自動重算。更換影像或 Excel，或修改 `src/crackdect/` 時，需手動指定：
 
-``` text
-src/twli_model.keras
+```bash
+uv run python src/main.py --mode validate --update
 ```
 
-------------------------------------------------------------------------
+重新計算需要先下載完整影像，放到 `src/data/EPS05-1/SLB-15/`。
 
-## 模型驗證與裂紋可視化
+## 專案結構
 
-### 1. 快速執行驗證
-
-專案已註冊 CLI 指令，可直接執行：
-
-``` bash
-uv run twli-validate
+```text
+src/
+├── main.py               # 訓練、超參數搜尋入口
+├── validate.py           # 測試集評估與視覺化
+├── crackdect_config.py   # 偵測參數
+├── crackdect/            # 內嵌並修復相容性的 CrackDect 0.2
+├── twli_project/         # 前處理、偵測介面、模型、Optuna、繪圖
+├── twli_model.keras      # 訓練好的模型
+└── data/                 # Excel、快取、影像
 ```
-
-也可以透過完整腳本執行：
-
-``` bash
-uv run src/validate.py --model-path src/twli_model.keras
-```
-
-### 2. 自訂驗證參數
-
-若要指定不同測試集資料夾、Excel 標籤或輸出目錄，可使用以下參數：
-
-``` bash
-uv run src/validate.py \
-    --model-path src/twli_model.keras \
-    --image-dir src/data/EPS05-1/SLB-15 \
-    --label-path src/data/EPS05-1_CyclesToImg.xlsx \
-    --output-dir outputs/validation
-```
-
-### 3. 驗證輸出
-
-驗證結果預設儲存於：
-
-``` text
-outputs/validation/
-```
-
-其中包含模型預測結果與裂紋可視化輸出，例如：
-
--   `test_predictions.csv`：測試集預測結果。
--   `crack_overlays/`：裂紋線疊圖。
--   其他由驗證流程產生的圖表或檔案。
-
-------------------------------------------------------------------------
-
-## 常用指令整理
-
-| 用途 | 指令 |
-| --- | --- |
-| 使用 uv 安裝相依套件 | `uv sync` |
-| Optuna、訓練，再驗證 | `python src/main.py --validate` |
-| 使用預設超參數訓練 | `python src/main.py --mode train` |
-| 只驗證現有模型 | `python src/main.py --mode validate` |
-| 指定模型路徑驗證 | `uv run src/validate.py --model-path src/twli_model.keras` |
-
-------------------------------------------------------------------------
-
-## 注意事項
-
-1.  所有指令預設皆在專案根目錄執行。
-2.  請確認 `src/data/` 中的影像資料與 Excel 標籤檔路徑正確。
-3.  首次執行前處理時會建立 `twli_preprocessed.npz`
-    快取，所需時間可能較長；後續執行會優先讀取快取。
-4.  若影像資料或 ROI 設定有變更，請設定 `FORCE_RECOMPUTE = True`
-    重新產生快取。
-5.  驗證時請確認 `--model-path` 指向已完成訓練的 `.keras` 模型檔。
-6.  `outputs/` 內的搜尋結果與驗證輸出會依實際執行流程產生。
-
-------------------------------------------------------------------------
-
-## License
-
-請依專案實際採用的授權條款補上 License 資訊。
