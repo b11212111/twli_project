@@ -67,9 +67,9 @@ twli_project/
 uv sync
 ```
 
-### 方式 B：使用一般 pip
+### 方式 B：沒有 uv 時使用 wheel
 
-若尚未安裝 `uv`，也可以使用 Python 虛擬環境與 `pip`：
+使用專案提供的 wheel 建立虛擬環境。請在專案根目錄執行：
 
 ``` bash
 python -m venv .venv
@@ -96,8 +96,10 @@ source .venv/bin/activate
 安裝專案與相依套件：
 
 ``` bash
-pip install -e .
+python -m pip install dist/twli_project-0.1.0-py3-none-any.whl
 ```
+
+wheel 會由 `pip` 一併安裝 `pyproject.toml` 宣告的相依套件。
 
 ------------------------------------------------------------------------
 
@@ -123,28 +125,31 @@ pip install -e .
 
 ### 1. 執行訓練
 
-在專案根目錄執行：
+在專案根目錄執行。預設會執行 Optuna 搜尋，再以最佳超參數訓練模型：
 
 ``` bash
-uv run src/main.py
+uv run src/main.py --validate
 ```
 
-若使用一般 pip 環境：
+沒有 uv 時，先啟用前述 `.venv`，再執行：
 
 ``` bash
-python src/main.py
+python src/main.py --validate
 ```
 
-### 2. 選擇執行模式
+`--validate` 會在 Optuna 搜尋與訓練完成後執行驗證。若要指定執行模式：
 
-可在 `src/main.py` 中設定 `mode`：
-
-``` python
-mode = "train"
+``` bash
+python src/main.py --mode train
 ```
 
--   `mode = "train"`：直接執行模型訓練。
--   `mode = "optuna"`：執行 Optuna 超參數搜尋。
+使用預設超參數訓練，不執行 Optuna 搜尋。
+
+``` bash
+python src/main.py --mode validate
+```
+
+只驗證現有模型，不進行訓練。
 
 ### 3. Optuna 搜尋結果
 
@@ -212,19 +217,13 @@ outputs/validation/
 
 ## 常用指令整理
 
-  ------------------------------------------------------------------------------------------------
-  用途                                指令
-  ----------------------------------- ------------------------------------------------------------
-  安裝相依套件                        `uv sync`
-
-  執行模型訓練／搜尋入口              `uv run src/main.py`
-
-  一般 Python 環境執行                `python src/main.py`
-
-  快速模型驗證                        `uv run twli-validate`
-
-  指定模型路徑驗證                    `uv run src/validate.py --model-path src/twli_model.keras`
-  ------------------------------------------------------------------------------------------------
+| 用途 | 指令 |
+| --- | --- |
+| 使用 uv 安裝相依套件 | `uv sync` |
+| Optuna、訓練，再驗證 | `python src/main.py --validate` |
+| 使用預設超參數訓練 | `python src/main.py --mode train` |
+| 只驗證現有模型 | `python src/main.py --mode validate` |
+| 指定模型路徑驗證 | `uv run src/validate.py --model-path src/twli_model.keras` |
 
 ------------------------------------------------------------------------
 
