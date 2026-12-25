@@ -1,76 +1,71 @@
 from pathlib import Path
-
+import cv2
 import numpy as np
 
 
 def detect_cracks_single(
     image: np.ndarray,
     *,
-    theta: float = 0,
-    crack_width: int = 10,
-    ar: float = 2,
-    bandwidth: float = 1,
-    n_stds: int = 3,
-    min_size: int = 5,
+    theta: float = 90,
+    theta_offsets: tuple = (-7, 0, 7),  # 裂紋上下傾斜約 ±7°，分三個角度偵測
+    crack_width: int = 3,
+    ar: float = 3.0,
+    bandwidth: float = 1.2,
+    n_stds: float = 3,
+    min_size: int = 20,
     threshold: str = "yen",
-    sensitivity: float = 0,
+    sensitivity: float = 10,            # 越大抓越多；建議範圍 5~12
+    background_sigma: float = 6,        # 扣除紗束、編織格的明暗背景
+    fixed_threshold: float | None = None,  # 所有影像共用的門檻；設定後忽略 threshold / sensitivity
 ):
-    """Run the official CrackDect ``detect_cracks`` function on one grayscale image.
-
-    CrackDect's function accepts a list/stack, so the single image is wrapped in
-    a one-element list. CrackDect 0.2 returns three lists; this adapter unwraps
-    their first entries.
-    """
+    """回傳 (裂紋密度 [1/px], 線段 (N,2,2) [row, col], 各角度平均前景比例)。"""
     if image is None or np.asarray(image).ndim != 2:
         raise ValueError("CrackDect 輸入必須是 2D 灰階圖片。")
-    if crack_width <= 0:
-        raise ValueError("crack_width 必須大於 0。")
 
-    # Import lazily: the rest of the toolkit can still be imported before
-    # CrackDect and its dependencies are installed.
-    try:
-        from crackdect.crack_detection import detect_cracks
-    except ImportError as exc:
-        raise ImportError(
-            "無法匯入 CrackDect。請確認目前 uv 環境已安裝 crackdect，"
-            "且其 scikit-image 等相依套件相容。"
-        ) from exc
+    from crackdect import crack_detection
 
-    rho_list, cracks_list, rho_th_list = detect_cracks(
-        [np.asarray(image)],
-        theta=theta,
-        crack_width=crack_width,
-        ar=ar,
-        bandwidth=bandwidth,
-        n_stds=n_stds,
-        min_size=min_size,
-        threshold=threshold,
-        sensitivity=sensitivity,
-    )
+    if fixed_threshold is not None:
+        crack_detection._THRESHOLDS["fixed"] = lambda response: fixed_threshold
+        threshold, sensitivity = "fixed", 0
 
-    cracks = np.asarray(cracks_list[0], dtype=np.float32)
-    if cracks.size == 0:
-        cracks = np.empty((0, 2, 2), dtype=np.float32)
-    else:
-        cracks = cracks.reshape(-1, 2, 2)
+    img = np.asarray(image, dtype=np.float32)
+    highpass = img - cv2.GaussianBlur(img, (0, 0), background_sigma)
 
-    return float(rho_list[0]), cracks, float(rho_th_list[0])
+    segments, foreground = [], []
+    for offset in theta_offsets:
+        _, cracks, rho_th = crack_detection.detect_cracks(
+            [highpass], theta=theta + offset, crack_width=crack_width, ar=ar,
+            bandwidth=bandwidth, n_stds=n_stds, min_size=min_size,
+            threshold=threshold, sensitivity=sensitivity,
+        )
+        segments.append(np.asarray(cracks[0], dtype=np.float32).reshape(-1, 2, 2))
+        foreground.append(rho_th[0])
+
+    segments = np.concatenate(segments)
+    lengths = np.linalg.norm(segments[:, 1] - segments[:, 0], axis=1)
+
+    # 合併不同角度重複抓到的裂紋：長者優先，重疊超過一半就丟棄
+    used = np.zeros(img.shape, dtype=np.uint8)
+    limit = np.array(img.shape) - 1
+    kept = []
+    for i in np.argsort(-lengths):
+        p0, p1 = segments[i]
+        steps = np.linspace(0, 1, int(lengths[i]) + 1)[:, None]
+        pts = np.clip(np.round(p0 + (p1 - p0) * steps), 0, limit).astype(int)
+        if used[pts[:, 0], pts[:, 1]].mean() < 0.5:
+            kept.append(i)
+            cv2.line(used, (int(pts[0, 1]), int(pts[0, 0])),
+                     (int(pts[-1, 1]), int(pts[-1, 0])), 1, 7)
+
+    cracks = segments[kept]
+    density = float(lengths[kept].sum()) / img.size
+    return density, cracks, float(np.mean(foreground))
 
 
-def extract_crack_features(
-    image_path: Path,
-    roi_gray: np.ndarray,
-    **crackdect_parameters,
-):
-    """Return (crack density, crack count, mean crack length) for preprocessing."""
-    del image_path  # the detector operates on the supplied original-resolution ROI
+def extract_crack_features(image_path: Path, roi_gray: np.ndarray, **crackdect_parameters):
+    del image_path
     density, cracks, _ = detect_cracks_single(roi_gray, **crackdect_parameters)
-
-    if len(cracks) == 0:
-        mean_length = 0.0
-    else:
-        # The CrackDect 0.2 implementation builds coordinates as (row, column).
-        lengths = np.linalg.norm(cracks[:, 1, :] - cracks[:, 0, :], axis=1)
-        mean_length = float(np.mean(lengths))
-
+    mean_length = 0.0
+    if len(cracks):
+        mean_length = float(np.mean(np.linalg.norm(cracks[:, 1] - cracks[:, 0], axis=1)))
     return density, float(len(cracks)), mean_length

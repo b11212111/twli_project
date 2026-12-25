@@ -1,10 +1,9 @@
-import os
-os.environ["NUMBA_DISABLE_JIT"] = "1"
-
 from functools import partial
 from pathlib import Path
 import json
+import argparse
 
+import numpy as np
 import keras
 
 from twli_project import (
@@ -16,6 +15,9 @@ from twli_project import (
     extract_crack_features,
 )
 
+from validate import main as validate_main
+from crackdect_config import CRACKDECT_PARAMETERS
+
 IMAGE_DIR = Path("src/data/EPS05-1/SLB-15")
 LABEL_PATH = Path("src/data/EPS05-1_CyclesToImg.xlsx")
 MODEL_PATH = Path("src/twli_model.keras")
@@ -25,20 +27,24 @@ ROI = (800, 850, 2460, 4100)  # set (x0, y0, x1, y1) when a fixed ROI has been s
 
 # ===== 新增：快取檔案設定 =====
 CACHE_PATH = Path("src/data/twli_preprocessed.npz")
-FORCE_RECOMPUTE = False  # 設為 True 時會忽略舊快取、強制重新執行 CrackDect
 
-# These parameters must be kept the same in main.py and validate.py.
-CRACKDECT_PARAMETERS = {
-    "theta": 90,           # 改為 90 度（抓橫向受拉裂紋；若紋路是斜向可微調）
-    "crack_width": 3,      # 改細一點（原本 10 太粗，改為 3~5 像素）
-    "ar": 2,
-    "bandwidth": 1,
-    "n_stds": 1.5,         # 調低門檻（原本 3 太嚴格，改 1.5 讓細微裂紋顯現）
-    "min_size": 10,        # 最小長度過濾掉零碎噪聲點
-    "threshold": "yen",
-    "sensitivity": 0,
-}
-
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="Set parameters for CrackDect and TWLI model training/validation."
+    )
+    parser.add_argument(
+        "--mode", choices=("train", "optuna", "validate"), default="optuna",
+        type=str, help="選擇 'train' 或 'optuna' 或 'validate' 模式；預設為 'optuna'"
+    )
+    parser.add_argument(
+        "--update", action=argparse.BooleanOptionalAction, default=False,
+        help="是否在訓練前重新計算 CrackDect 特徵；預設為 False"
+    )
+    parser.add_argument(
+        "--validate", action=argparse.BooleanOptionalAction, default=False,
+        help="是否在訓練後進行驗證；預設為 False"
+    )
+    return parser
 
 def chronological_split(data, train_ratio=0.70, val_ratio=0.15):
     """Chronological train/validation/test split."""
@@ -60,6 +66,8 @@ def chronological_split(data, train_ratio=0.70, val_ratio=0.15):
 
 
 def main():
+    args = build_parser().parse_args()
+
     feature_fn = partial(extract_crack_features, **CRACKDECT_PARAMETERS)
     
     # 傳入 cache_path 與 force_recompute
@@ -70,19 +78,24 @@ def main():
         image_size=(128, 128),
         roi=ROI,
         cache_path=CACHE_PATH,
-        force_recompute=FORCE_RECOMPUTE,
+        force_recompute=args.update,
     )
 
     train_data, val_data, test_data = chronological_split(data)
-    mode = "optuna"  # choose "train" or "optuna"
+    print("val baseline MAE:", np.mean(np.abs(val_data[1][:, 0] - val_data[2][:, 0])))
+    mode = args.mode  # choose "train" or "optuna"
+    if mode != "optuna":
+        keras.utils.set_random_seed(42)
 
     if mode == "optuna":
         study = bayes_search(
             train_data=train_data,
             validation_data=val_data,
             image_shape=train_data[0].shape[1:],
-            n_trials=20,
+            n_trials=40,
         )
+        keras.backend.clear_session()
+        keras.utils.set_random_seed(42)
         OPTUNA_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         best_result = {
             "best_params": study.best_params,
@@ -103,34 +116,43 @@ def main():
             learning_rate=params["learning_rate"],
             dense_units=params["dense_units"],
             dropout_rate=params["dropout_rate"],
+            weight_decay=params["weight_decay"],
         )
         batch_size = params["batch_size"]
-    else:
+    elif mode == "train":
         model = build_model(
             image_shape=train_data[0].shape[1:],
             crack_features=train_data[1].shape[1],
         )
         batch_size = 16
+    elif mode == "validate":
+        validate_main([])  # 直接呼叫 validate.py 的 main()，不進行訓練
+        return
+    else:
+        raise ValueError("Invalid mode. Choose 'train' or 'optuna' or 'validate'.")
 
-        train_model(
-            model,
-            train_data,
-            validation_data=val_data,
-            epochs=50,
-            batch_size=batch_size,
-            callbacks=[
-                keras.callbacks.EarlyStopping(
-                    monitor="val_loss", patience=8, restore_best_weights=True
-                )
-            ],
-            verbose=1
-        )
+    # 兩種模式都要訓練後才儲存
+    train_model(
+        model,
+        train_data,
+        validation_data=val_data,
+        epochs=100,  # 與 bayes_search 的 max_epochs 一致
+        batch_size=batch_size,
+        callbacks=[
+            keras.callbacks.EarlyStopping(
+                monitor="val_loss", patience=8, restore_best_weights=True
+            )
+        ],
+        verbose=1
+    )
 
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     model.save(MODEL_PATH)
     print("Saved model:", MODEL_PATH)
     print("Test metrics:", validate_model(MODEL_PATH, test_data, batch_size=batch_size))
 
+    if args.validate:
+        validate_main([])
 
 if __name__ == "__main__":
     main()

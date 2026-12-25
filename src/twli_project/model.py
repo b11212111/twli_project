@@ -10,8 +10,9 @@ def build_model(
     learning_rate=1e-3,
     dense_units=128,
     dropout_rate=0.2,
+    weight_decay=1e-4,  # <--- 新增權重衰減參數 (預設 1e-4)
 ):
-    """Build a two-input CNN + CrackDect feature-fusion regression model."""
+    """Build a two-input CNN + CrackDect feature-fusion regression model with AdamW."""
     from keras import layers
 
     image_input = keras.Input(shape=image_shape, name="image")
@@ -32,20 +33,32 @@ def build_model(
     x = layers.Activation("relu")(x)
 
     x = layers.GlobalAveragePooling2D()(x)
+    x = layers.Dropout(dropout_rate)(x)
     x = layers.Concatenate()([x, crack_input])
     x = layers.BatchNormalization()(x)
     x = layers.Dense(dense_units, activation="relu")(x)
     x = layers.Dropout(dropout_rate)(x)
 
-    output = layers.Dense(1, activation="relu", name="next_crack_density")(x)
+    # 只學「下一張 - 目前」的變化量。零初始化代表訓練起點就等於 baseline
+    delta = layers.Dense(1, kernel_initializer="zeros", bias_initializer="zeros")(x)
+    current_density = crack_input[:, :1]  # 與標籤同單位：密度 x density_scale
+    output = layers.Add(name="next_crack_density")([current_density, delta])
 
     model = keras.Model(
         inputs=[image_input, crack_input],
         outputs=output,
         name="twli_cnn_feature_fusion",
     )
+
+    # ===== 使用 AdamW + 權重衰減 + 梯度裁切 =====
+    optimizer = keras.optimizers.AdamW(
+        learning_rate=learning_rate,
+        weight_decay=weight_decay,
+        clipnorm=1.0,  # 雙重保險：限制單步梯度不得超過 1.0
+    )
+
     model.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=learning_rate),
+        optimizer=optimizer,
         loss="mse",
         metrics=["mae"],
     )
@@ -76,7 +89,7 @@ def train_model(
         batch_size=batch_size,
         callbacks=callbacks,
         verbose=verbose,
-        shuffle=False,
+        shuffle=True,  # 只打亂訓練批次；train/val/test 仍依時間切分
     )
 
 

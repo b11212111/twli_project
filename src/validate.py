@@ -1,6 +1,3 @@
-import os
-os.environ["NUMBA_DISABLE_JIT"] = "1"
-
 import argparse
 import csv
 from functools import partial
@@ -13,9 +10,13 @@ from twli_project import (
     validate_model,
     extract_crack_features,
     save_crack_overlays,
+    plot_parity_heatmap
 )
 
+from crackdect_config import CRACKDECT_PARAMETERS
+
 CACHE_PATH = Path("src/data/twli_preprocessed.npz")
+
 
 def build_parser():
     parser = argparse.ArgumentParser(
@@ -26,7 +27,7 @@ def build_parser():
         "--model-path", 
         type=Path, 
         default=Path("src/twli_model.keras"),
-        help="已訓練的 Keras 模型，預設為 twli_model.keras"
+        help="已訓練的 Keras 模型，預設為 src/twli_model.keras"
     )
     parser.add_argument("--image-dir", type=Path,
                         default=Path("src/data/EPS05-1/SLB-15"))
@@ -38,18 +39,10 @@ def build_parser():
         "--roi", 
         type=int, 
         nargs=4, 
-        default=[800, 850, 2460, 4100],  # <--- 將 None 改成預設座標！
+        default=[800, 850, 2460, 4100],
         metavar=("X0", "Y0", "X1", "Y1"),
         help="固定 ROI; 格式為 x0 y0 x1 y1"
     )
-    parser.add_argument("--theta", type=float, default=90)
-    parser.add_argument("--crack-width", type=int, default=3)
-    parser.add_argument("--ar", type=float, default=2)
-    parser.add_argument("--bandwidth", type=float, default=1)
-    parser.add_argument("--n-stds", type=int, default=1.5)
-    parser.add_argument("--min-size", type=int, default=10)
-    parser.add_argument("--threshold", choices=("yen", "otsu"), default="yen")
-    parser.add_argument("--sensitivity", type=float, default=0)
     parser.add_argument("--max-grid-images", type=int, default=12,
                         help="聯絡表最多顯示幾張測試影像；個別 overlay 仍會全部儲存")
     parser.add_argument("--batch-size", type=int, default=16)
@@ -77,6 +70,7 @@ def run_validation(
     max_grid_images=12,
 ):
     model_path = Path(model_path)
+    image_dir = Path(image_dir)
     parameters = crackdect_parameters or {}
     feature_fn = partial(extract_crack_features, **parameters)
 
@@ -97,7 +91,15 @@ def run_validation(
         crack_array[start:end],
         label_array[start:end],
     )
-    test_paths = metadata["image_paths"][start:end]
+
+    # =====【核心修改處】：將檔名與 image_dir 自動拼接為完整路徑 =====
+    raw_test_paths = metadata["image_paths"][start:end]
+    test_paths = [
+        (image_dir / Path(p).name) if not Path(p).is_file() else Path(p)
+        for p in raw_test_paths
+    ]
+    # ==============================================================
+
     test_cycles = metadata["cycles"][start:end]
 
     metrics, predictions = validate_model(
@@ -107,6 +109,10 @@ def run_validation(
         return_predictions=True,
     )
     y_true = test_data[2]
+
+    # 基準線：直接用「目前密度」當「下一張密度」，模型至少要贏過它
+    # crack_array[:, 0] 與標籤同為 密度 x density_scale
+    metrics["baseline_mae"] = float(np.mean(np.abs(test_data[1][:, 0] - y_true[:, 0])))
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -144,21 +150,15 @@ def run_validation(
     print(f"Contact sheet: {output_dir / 'crack_overlays' / 'test_cracks_grid.png'}")
     print(f"Prediction CSV: {csv_path}")
 
+    heatmap_path = output_dir / "parity_heatmap.png"
+    plot_parity_heatmap(y_true, predictions, heatmap_path, tolerance=0.05)
+    print(f"Parity Heatmap: {heatmap_path}")
+
     return metrics, predictions, records
 
 
-def main():
-    args = build_parser().parse_args()
-    parameters = {
-        "theta": args.theta,
-        "crack_width": args.crack_width,
-        "ar": args.ar,
-        "bandwidth": args.bandwidth,
-        "n_stds": args.n_stds,
-        "min_size": args.min_size,
-        "threshold": args.threshold,
-        "sensitivity": args.sensitivity,
-    }
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     run_validation(
         model_path=args.model_path,
         image_dir=args.image_dir,
@@ -166,7 +166,7 @@ def main():
         output_dir=args.output_dir,
         cached_data_path=CACHE_PATH,
         roi=tuple(args.roi) if args.roi is not None else None,
-        crackdect_parameters=parameters,
+        crackdect_parameters=CRACKDECT_PARAMETERS,
         batch_size=args.batch_size,
         max_grid_images=args.max_grid_images,
     )
