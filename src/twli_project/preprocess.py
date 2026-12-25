@@ -1,3 +1,5 @@
+import hashlib
+import inspect
 import os
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -50,6 +52,15 @@ def _worker_process_single(args):
     )
 
 
+def _feature_signature(feature_fn) -> str:
+    """特徵函式的參數與原始檔內容；任一改變，快取就失效。"""
+    func = getattr(feature_fn, "func", feature_fn)
+    params = getattr(feature_fn, "keywords", {})
+    # 統一換行字元，讓 WSL 和 Windows 算出相同結果
+    source = Path(inspect.getsourcefile(func)).read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(repr(sorted(params.items())).encode() + source).hexdigest()
+
+
 def preprocess_twli(
     image_dir: str | Path,
     label_path: str | Path,
@@ -64,6 +75,7 @@ def preprocess_twli(
 ):
     """Read TWLI images with high-speed Multiprocessing and .npz caching."""
     # ---------------- 1. 快取讀取與智慧校驗機制 ----------------
+    signature = _feature_signature(crack_feature_fn)
     if cache_path is not None:
         cache_file = Path(cache_path)
         if cache_file.is_file() and not force_recompute:
@@ -71,7 +83,10 @@ def preprocess_twli(
             cached_roi = tuple(cached["roi"]) if "roi" in cached and cached["roi"].size == 4 else None
             cached_scale = float(cached["density_scale"]) if "density_scale" in cached else 1.0
 
-            if cached_roi == roi and np.isclose(cached_scale, density_scale):
+            cached_signature = str(cached["signature"]) if "signature" in cached else ""
+
+            if (cached_roi == roi and np.isclose(cached_scale, density_scale)
+                    and cached_signature == signature):
                 print(f"[Cache] 載入既有快取：{cache_file} (ROI: {roi}, Scale: {density_scale})")
                 images = cached["images"]
                 features = cached["features"]
@@ -89,7 +104,7 @@ def preprocess_twli(
                 }
                 return (*result, metadata)
             else:
-                print(f"[Cache] 設定變更 (舊ROI: {cached_roi} -> 新ROI: {roi})，自動重新計算...")
+                print(f"[Cache] ROI、尺度或 CrackDect 設定已變更，自動重新計算...")
 
     # ---------------- 2. 正常特徵計算（多核心平行） ----------------
     image_dir = Path(image_dir)
@@ -154,6 +169,7 @@ def preprocess_twli(
             image_paths=np.asarray(image_paths),
             roi=roi_to_save,
             density_scale=np.float32(density_scale),
+            signature=signature,
         )
         print(f"[Cache] 前處理結果已快取至：{cache_file.resolve()}")
 
